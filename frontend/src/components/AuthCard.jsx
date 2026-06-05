@@ -1,92 +1,48 @@
 import React, { useState } from 'react';
-import { useToast } from './Toast';
-import './AuthCard.css';
+import { Icon } from './Icon';
 
-export const AuthCard = ({ isAdmin, onLogin, onLogout, visible, onToggle }) => {
-  const { addToast } = useToast();
+export const AuthCard = ({ onLogin, onBack }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const handleLogin = async (e) => {
     e.preventDefault();
-
-    if (!username.trim() || !password.trim()) {
-      addToast('Enter admin username and password', 'error');
-      return;
-    }
-
+    setError('');
     setLoading(true);
     try {
-      const result = await onLogin(username, password);
-      if (result.success) {
-        setPassword('');
-        setUsername('');
-        addToast('Admin login successful', 'success');
-      } else {
-        addToast(result.error || 'Login failed', 'error');
-      }
+      const result = await onLogin(username.trim(), password);
+      if (!result.success) setError(result.error || 'Unable to sign in.');
+    } catch {
+      setError('Unable to sign in. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleLogout = async () => {
-    await onLogout();
-    addToast('Logged out from admin account', 'success');
-  };
-
-  if (!visible) return null;
-
   return (
-    <div className="auth-card card">
-      <div className="auth-meta">
-        <div className="auth-title">Admin Access</div>
-        <div className="auth-state">
-          {isAdmin
-            ? 'Logged in as admin. You can issue certificates and open chain explorer.'
-            : 'Not logged in. Verify is public; Issue and Explorer require admin login.'}
-        </div>
-      </div>
-
-      {!isAdmin ? (
-        <form className="auth-controls" onSubmit={handleLogin}>
-          <input
-            type="text"
-            placeholder="Admin username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            disabled={loading}
-          />
-          <input
-            type="password"
-            placeholder="Admin password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            disabled={loading}
-            onKeyDown={(e) => e.key === 'Enter' && handleLogin(e)}
-          />
-          <button 
-            type="submit" 
-            className={`btn btn-primary ${loading ? 'loading' : ''}`}
-            style={{ padding: '10px 18px', fontSize: '0.72rem' }}
-            disabled={loading}
-          >
-            <span className="spinner"></span>
-            <span className="btn-label">Sign In</span>
-          </button>
+    <main className="login-page">
+      <section className="card login-card">
+        <div className="login-heading"><h1>Sign in to admin</h1><p>Manage certificate issuance and chain records.</p></div>
+        <form className="login-form" onSubmit={handleLogin}>
+          <div className="form-group">
+            <label htmlFor="username">Username</label>
+            <input id="username" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" placeholder="Enter username" required disabled={loading} />
+          </div>
+          <div className="form-group">
+            <label htmlFor="password">Password</label>
+            <div className="password-input">
+              <input id="password" type={showPassword ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" placeholder="Enter password" required disabled={loading} />
+              <button type="button" className="icon-btn" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'}><Icon name={showPassword ? 'eyeOff' : 'eye'} /></button>
+            </div>
+          </div>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button className="btn btn-primary login-submit" type="submit" disabled={loading}>{loading ? 'Signing in…' : 'Sign in'}</button>
         </form>
-      ) : (
-        <div className="auth-controls">
-          <button 
-            className="btn btn-ghost"
-            style={{ padding: '10px 18px', fontSize: '0.72rem' }}
-            onClick={handleLogout}
-          >
-            Sign Out
-          </button>
-        </div>
-      )}
-    </div>
+        <button className="text-link login-back" onClick={onBack}>Back to public verification</button>
+      </section>
+    </main>
   );
 };

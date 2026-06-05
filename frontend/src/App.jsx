@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from './hooks/useAuth';
 import { useChain } from './hooks/useChain';
 import { ToastProvider, useToast } from './components/Toast';
@@ -12,187 +12,108 @@ import './styles/globals.css';
 import './styles/common.css';
 import './App.css';
 
-const AppContent = () => {
+function AppContent() {
   const { addToast } = useToast();
-  const [isNarrowScreen, setIsNarrowScreen] = useState(() => {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-
-    return window.innerWidth < 400;
-  });
-  const [activeTab, setActiveTab] = useState('verify');
-  const [authCardVisible, setAuthCardVisible] = useState(true);
+  const [path, setPath] = useState(window.location.pathname);
+  const { isAdmin, checkingAuth, getAdminHeaders, adminLogin, adminLogout } = useAuth();
+  const { chainData, loading, error, loadChain, validateChain, issueCertificate, verifyCertificate, loadCertificateQR, deleteBlock } = useChain(getAdminHeaders);
   const [chainStatus, setChainStatus] = useState(null);
+  const [validating, setValidating] = useState(false);
 
-  const {
-    adminToken,
-    isAdmin,
-    getAdminHeaders,
-    adminLogin,
-    adminLogout,
-    refreshAuthStatus
-  } = useAuth();
-
-  const {
-    chainData,
-    loading: chainLoading,
-    error: chainError,
-    loadChain,
-    validateChain,
-    issueCertificate,
-    verifyCertificate,
-    deleteBlock
-  } = useChain(getAdminHeaders);
-
-  // Check chain status periodically
-  useEffect(() => {
-    const checkStatus = async () => {
-      if (isAdmin) {
-        const result = await validateChain();
-        if (result.success) {
-          setChainStatus(result);
-        }
-      }
-    };
-
-    checkStatus();
-    const interval = setInterval(checkStatus, 10000);
-
-    return () => clearInterval(interval);
-  }, [isAdmin, validateChain]);
-
-  useEffect(() => {
-    if (isAdmin) {
-      setAuthCardVisible(false);
-    } else {
-      setAuthCardVisible(true);
-    }
-  }, [isAdmin]);
-
-  useEffect(() => {
-    const handleResize = () => {
-      setIsNarrowScreen(window.innerWidth < 400);
-    };
-
-    handleResize();
-    window.addEventListener('resize', handleResize);
-
-    return () => window.removeEventListener('resize', handleResize);
+  const navigate = useCallback((next, replace = false) => {
+    if (window.location.pathname !== next) window.history[replace ? 'replaceState' : 'pushState']({}, '', next);
+    setPath(next);
+    window.scrollTo(0, 0);
   }, []);
 
-  if (isNarrowScreen) {
+  useEffect(() => {
+    const onPopState = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const isAdminPath = path.startsWith('/admin');
+  const isSignIn = path === '/admin/sign-in';
+  const tab = path === '/admin/explorer' ? 'explorer' : 'issue';
+
+  useEffect(() => {
+    if (!checkingAuth && isAdminPath && !isSignIn && !isAdmin) navigate('/admin/sign-in', true);
+    if (!checkingAuth && isSignIn && isAdmin) navigate('/admin/issue', true);
+  }, [checkingAuth, isAdminPath, isSignIn, isAdmin, navigate]);
+
+  const handleLogin = async (username, password) => {
+    const result = await adminLogin(username, password);
+    if (result.success) {
+      addToast('Signed in successfully.', 'success');
+      navigate('/admin/issue', true);
+    }
+    return result;
+  };
+
+  const handleLogout = async () => {
+    await adminLogout();
+    setChainStatus(null);
+    navigate('/');
+    addToast('Signed out.', 'success');
+  };
+
+  const handleValidate = async () => {
+    setValidating(true);
+    try {
+      const result = await validateChain();
+      if (result.success) {
+        setChainStatus(result);
+        addToast(result.valid ? 'Chain integrity verified.' : 'Chain integrity check failed.', result.valid ? 'success' : 'error');
+      } else addToast(result.error || 'Could not validate chain.', 'error');
+    } finally {
+      setValidating(false);
+    }
+  };
+
+  if (isAdminPath && checkingAuth) {
+    return <><Header isLogin onNavigate={navigate} /><main className="loading-page" role="status">Checking your session…</main></>;
+  }
+
+  if (isAdminPath && !isAdmin) {
+    return <><Header isLogin onNavigate={navigate} /><AuthCard onLogin={handleLogin} onBack={() => navigate('/')} /></>;
+  }
+
+  if (isAdminPath && isAdmin) {
     return (
-      <div className="orientation-lock" role="alert" aria-live="polite">
-        <p className="orientation-lock-kicker">Screen too narrow</p>
-        <div className="orientation-lock-icon" aria-hidden="true">
-          <span className="orientation-lock-phone" />
-          <span className="orientation-lock-arrow" />
-        </div>
-        <h1>Rotate your device to landscape</h1>
-        <p className="orientation-lock-note">Optimised for wider view.</p>
+      <div className="admin-layout">
+        <TabNavigation activeTab={tab} onNavigate={navigate} onLogout={handleLogout} />
+        <main className="admin-main">
+          {tab === 'issue' ? <IssueCertificate onIssueCertificate={async data => {
+            const result = await issueCertificate(data);
+            if (result.success) setChainStatus(null);
+            return result;
+          }} onCancel={() => navigate('/admin/explorer')} /> : <ChainExplorer
+            chainData={chainData} loading={loading} error={error} chainStatus={chainStatus} validating={validating}
+            onLoadChain={loadChain} onValidate={handleValidate}
+            onIssue={() => navigate('/admin/issue')}
+            onVerify={hash => navigate('/verify/' + hash)}
+            onLoadQr={loadCertificateQR}
+            onDeleteBlock={async hash => {
+              const result = await deleteBlock(hash);
+              if (result.success) {
+                setChainStatus(null);
+                await loadChain();
+              }
+              return result;
+            }}
+          />}
+        </main>
       </div>
     );
   }
 
-  const handleTabChange = (tabName) => {
-    setActiveTab(tabName);
-  };
-
-  const handleChainStatusClick = async () => {
-    if (isAdmin) {
-      const result = await validateChain();
-      if (result.success) {
-        setChainStatus(result);
-      } else {
-        addToast('Failed to validate chain', 'error');
-      }
-    } else {
-      addToast('Admin login required to validate the chain', 'info');
-    }
-  };
-
-  const handleIssueCertificate = async (certData) => {
-    const result = await issueCertificate(certData);
-    if (result.success) {
-      // Refresh chain status after issuing
-      const statusResult = await validateChain();
-      if (statusResult.success) {
-        setChainStatus(statusResult);
-      }
-    }
-    return result;
-  };
-
-  const handleDeleteBlock = async (hash) => {
-    const result = await deleteBlock(hash);
-    if (result.success) {
-      await loadChain();
-      const statusResult = await validateChain();
-      if (statusResult.success) {
-        setChainStatus(statusResult);
-      }
-    }
-    return result;
-  };
-
   return (
-    <div className="app-container">
-      <Header
-        isAdmin={isAdmin}
-        onChainStatusClick={handleChainStatusClick}
-        chainStatus={chainStatus}
-      />
-
-      <AuthCard
-        isAdmin={isAdmin}
-        onLogin={adminLogin}
-        onLogout={adminLogout}
-        visible={authCardVisible}
-        onToggle={() => setAuthCardVisible(!authCardVisible)}
-      />
-
-      <button
-        className="btn btn-secondary auth-toggle-btn"
-        onClick={() => setAuthCardVisible(!authCardVisible)}
-        style={{ fontSize: '0.7rem', padding: '8px 14px', marginBottom: '20px' }}
-      >
-        {isAdmin ? 'Admin Logged In' : 'Admin Login'}
-      </button>
-
-      <TabNavigation activeTab={activeTab} onTabChange={handleTabChange} />
-
-      <IssueCertificate
-        isAdmin={isAdmin}
-        onIssueCertificate={handleIssueCertificate}
-        isActive={activeTab === 'issue'}
-      />
-
-      <VerifyCertificate
-        onVerifyCertificate={verifyCertificate}
-        isActive={activeTab === 'verify'}
-      />
-
-      <ChainExplorer
-        isAdmin={isAdmin}
-        onLoadChain={loadChain}
-        onDeleteBlock={handleDeleteBlock}
-        onSwitchTab={handleTabChange}
-        chainData={chainData}
-        loading={chainLoading}
-        error={chainError}
-        isActive={activeTab === 'explorer'}
-      />
+    <div className="public-layout">
+      <Header isAdmin={isAdmin} onNavigate={navigate} />
+      <VerifyCertificate key={path} onVerifyCertificate={verifyCertificate} initialHash={path.match(/^\/verify\/([a-f0-9]{64})$/i)?.[1] || ''} />
     </div>
   );
-};
+}
 
-export const App = () => {
-  return (
-    <ToastProvider>
-      <AppContent />
-    </ToastProvider>
-  );
-};
-
+export const App = () => <ToastProvider><AppContent /></ToastProvider>;
 export default App;

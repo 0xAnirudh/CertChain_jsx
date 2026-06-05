@@ -1,173 +1,87 @@
-import React, { useState, useEffect } from 'react';
-import { useToast } from './Toast';
-import './VerifyCertificate.css';
+import React, { useEffect, useRef, useState } from 'react';
+import { Icon } from './Icon';
+import { CertificateDetails, HashDetails } from './CertificateDetails';
+import { CertificateQR } from './CertificateQR';
 
-export const VerifyCertificate = ({ onVerifyCertificate, isActive }) => {
-  const { addToast } = useToast();
-  const [hash, setHash] = useState('');
+export const VerifyCertificate = ({ onVerifyCertificate, initialHash = '' }) => {
+  const [hash, setHash] = useState(initialHash);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const initialVerified = useRef(false);
 
-  // Handle URL parameters for QR scans
-  useEffect(() => {
-    const path = window.location.pathname;
-    const match = path.match(/^\/verify\/([a-f0-9]{64})$/i);
-    if (match) {
-      const hashFromUrl = match[1];
-      setHash(hashFromUrl);
-      handleVerify(hashFromUrl);
-    }
-  }, []);
-
-  const handleVerify = async (hashValue = hash) => {
-    if (!hashValue.trim()) {
-      addToast('Please enter a certificate hash', 'error');
+  const handleVerify = async (value) => {
+    const normalized = value.trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(normalized)) {
+      setError('Enter a valid 64-character SHA-256 certificate hash.');
+      setResult(null);
       return;
     }
 
+    setError('');
     setLoading(true);
     setResult(null);
-
     try {
-      const verifyResult = await onVerifyCertificate(hashValue);
-      setResult(verifyResult);
-
-      if (!verifyResult.valid) {
-        const msg =
-          verifyResult.status === 'NOT_FOUND'
-            ? 'No certificate with this hash exists on the blockchain.'
-            : verifyResult.status === 'CHAIN_COMPROMISED'
-            ? 'Blockchain integrity compromised. Results unreliable.'
-            : verifyResult.error || 'Certificate is invalid.';
-        addToast(msg, 'error');
-      }
+      setResult(await onVerifyCertificate(normalized));
+    } catch {
+      setResult({ valid: false, error: 'Unable to verify the certificate. Please try again.' });
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    handleVerify();
-  };
+  useEffect(() => {
+    if (initialHash && !initialVerified.current) {
+      initialVerified.current = true;
+      handleVerify(initialHash);
+    }
+  }, [initialHash]);
 
   return (
-    <div className={`panel verify-panel ${isActive ? 'active' : ''}`}>
-      <div className="section-title">Verify Certificate</div>
-      <p className="section-desc">
-        Enter a SHA-256 block hash or scan a QR code to verify certificate authenticity against the blockchain.
-      </p>
-
-      <div className="card">
-        <form className="verify-form" onSubmit={handleSubmit}>
-          <div className="verify-input-row">
-            <div className="form-group">
-              <label htmlFor="verifyHash">Certificate Hash (SHA-256)</label>
-              <input
-                type="text"
-                id="verifyHash"
-                placeholder="64-character hex hash…"
-                value={hash}
-                onChange={(e) => setHash(e.target.value)}
-                disabled={loading}
-              />
-            </div>
-            <button
-              type="submit"
-              className={`btn btn-primary ${loading ? 'loading' : ''}`}
-              disabled={loading}
-              style={{ height: 'fit-content' }}
-            >
-              <span className="spinner"></span>
-              <span className="btn-label">◎ &nbsp;Verify</span>
-            </button>
-          </div>
-        </form>
+    <main className="verify-page">
+      <div className="verify-heading">
+        <h1>Verify a certificate</h1>
+        <p>Check an academic credential using its certificate hash. No account required.</p>
       </div>
-
+      <form className="verify-form" onSubmit={e => { e.preventDefault(); handleVerify(hash); }}>
+        <label htmlFor="verifyHash">Certificate hash</label>
+        <div className="verify-input-row">
+          <input id="verifyHash" value={hash} onChange={e => { setHash(e.target.value); setError(''); }} placeholder="Enter the 64-character certificate hash" spellCheck={false} autoCapitalize="off" autoComplete="off" disabled={loading} aria-invalid={Boolean(error)} aria-describedby={error ? 'hash-error' : undefined} />
+          <button type="submit" className="btn btn-primary" disabled={loading}>{loading ? 'Verifying…' : 'Verify'}</button>
+        </div>
+        {error && <p className="form-error" id="hash-error" role="alert">{error}</p>}
+      </form>
       {result && <VerifyResult result={result} />}
-    </div>
+    </main>
   );
 };
 
-const VerifyResult = ({ result }) => {
-  if (result.valid) {
+function VerifyResult({ result }) {
+  if (result.valid && result.certificate) {
     const c = result.certificate;
-    const formattedDate = new Date(c.date).toLocaleDateString('en-IN', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric'
-    });
-
-    const timestamp = new Date(c.timestamp).toLocaleString();
-
     return (
-      <div className="verify-result" style={{ marginTop: '28px' }}>
+      <section className="card verify-result" aria-live="polite">
         <div className="status-banner valid">
-          <div className="status-icon">✅</div>
-          <div className="status-text valid">
-            <h3>CERTIFICATE VERIFIED</h3>
-            <p>This certificate is authentic and recorded on the blockchain. Chain integrity: {result.chainIntegrity}</p>
-          </div>
+          <span className="status-icon"><Icon name="check" size={22} /></span>
+          <h2>Certificate verified</h2>
+          <span className="status-note">Chain integrity intact</span>
         </div>
-        <div className="cert-detail-grid">
-          <div className="detail-item">
-            <div className="d-label">Student Name</div>
-            <div className="d-value">{c.studentName}</div>
-          </div>
-          <div className="detail-item">
-            <div className="d-label">Course</div>
-            <div className="d-value">{c.course}</div>
-          </div>
-          <div className="detail-item">
-            <div className="d-label">Issuer</div>
-            <div className="d-value">{c.issuer}</div>
-          </div>
-          <div className="detail-item">
-            <div className="d-label">Date</div>
-            <div className="d-value">{formattedDate}</div>
-          </div>
-          <div className="detail-item">
-            <div className="d-label">Grade</div>
-            <div className="d-value">{c.grade}</div>
-          </div>
-          <div className="detail-item">
-            <div className="d-label">Block Index</div>
-            <div className="d-value">#{c.blockIndex}</div>
-          </div>
-          <div className="detail-item">
-            <div className="d-label">Timestamp</div>
-            <div className="d-value">{timestamp}</div>
-          </div>
-          <div className="detail-item full">
-            <div className="d-label">SHA-256 Block Hash</div>
-            <div className="d-value hash-value">{c.blockHash}</div>
-          </div>
-          <div className="detail-item full">
-            <div className="d-label">Previous Block Hash</div>
-            <div className="d-value hash-value prev-hash">{c.previousHash}</div>
-          </div>
+        <div className="verify-certificate-grid">
+          <CertificateDetails certificate={c} index={c.blockIndex} />
+          <CertificateQR key={c.blockHash} hash={c.blockHash} qrCode={result.qrCode} verifyUrl={result.verifyUrl} />
         </div>
-      </div>
+        <HashDetails hash={c.blockHash} previousHash={c.previousHash} />
+      </section>
     );
   }
 
-  const msg =
-    result.status === 'NOT_FOUND'
-      ? 'No certificate with this hash exists on the blockchain.'
-      : result.status === 'CHAIN_COMPROMISED'
-      ? 'Blockchain integrity compromised. Results unreliable.'
-      : result.error || 'Certificate is invalid.';
-
+  const message = result.status === 'NOT_FOUND' ? 'No certificate with this hash exists on the blockchain.'
+    : result.status === 'CHAIN_COMPROMISED' ? 'The chain integrity check failed. This certificate cannot be verified.'
+      : result.error || 'Unable to verify this certificate.';
   return (
-    <div className="verify-result" style={{ marginTop: '28px' }}>
-      <div className="status-banner invalid">
-        <div className="status-icon">❌</div>
-        <div className="status-text invalid">
-          <h3>INVALID CERTIFICATE</h3>
-          <p>{msg}</p>
-        </div>
-      </div>
-    </div>
+    <section className="card verify-result invalid-result" role="alert">
+      <div className="status-banner invalid"><span className="status-icon"><Icon name="alert" size={22}/></span><h2>{result.status === 'NOT_FOUND' ? 'Certificate not found' : 'Verification unsuccessful'}</h2></div>
+      <p>{message}</p>
+    </section>
   );
-};
+}

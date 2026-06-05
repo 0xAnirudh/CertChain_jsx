@@ -7,11 +7,11 @@ const express = require("express");
 const QRCode = require("qrcode");
 const { v4: uuidv4 } = require("uuid");
 const crypto = require("crypto");
+const AdminSession = require("../models/AdminSession");
 const router = express.Router();
 
-const ADMIN_USERNAME = "anirudhchourey";
-const ADMIN_PASSWORD = "Anirudhc@8c";
-const adminSessions = new Set();
+const ADMIN_USERNAME = process.env.ADMIN_USERNAME;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
 // ─── Shared blockchain instance (injected from server.js) ───────────────────
 let blockchain;
@@ -31,59 +31,102 @@ function getAuthToken(req) {
   return "";
 }
 
-function requireAdmin(req, res, next) {
-  const token = getAuthToken(req);
-  if (!token || !adminSessions.has(token)) {
-    return res.status(401).json({
-      success: false,
-      error: "You need to login as admin to access this feature.",
-    });
-  }
-
-  next();
+async function hasValidSession(token) {
+  if (!token) return false;
+  const session = await AdminSession.findOne({ token }).lean();
+  return Boolean(session);
 }
 
-router.post("/auth/login", (req, res) => {
-  const { username, password } = req.body || {};
+async function requireAdmin(req, res, next) {
+  try {
+    const token = getAuthToken(req);
+    if (!(await hasValidSession(token))) {
+      return res.status(401).json({
+        success: false,
+        error: "You need to login as admin to access this feature.",
+      });
+    }
 
-  if (username !== ADMIN_USERNAME || password !== ADMIN_PASSWORD) {
-    return res.status(401).json({
-      success: false,
-      error: "Invalid admin credentials.",
+    next();
+  } catch (err) {
+    console.error("Auth check error:", err);
+    res.status(500).json({ success: false, error: "Internal server error." });
+  }
+}
+
+router.post("/auth/login", async (req, res) => {
+  try {
+    const { username, password } = req.body || {};
+    if (!ADMIN_USERNAME || !ADMIN_PASSWORD) {
+      return res.status(503).json({
+        success: false,
+        error: "Admin credentials are not configured.",
+      });
+    }
+
+    if (username !== ADMIN_USERNAME || password !== ADMIN_PASSWORD) {
+      return res.status(401).json({
+        success: false,
+        error: "Invalid admin credentials.",
+      });
+    }
+
+    const token = crypto.randomBytes(24).toString("hex");
+    await AdminSession.create({ token, username: ADMIN_USERNAME });
+
+    res.json({
+      success: true,
+      token,
+      username: ADMIN_USERNAME,
     });
+  } catch (err) {
+    console.error("Login error:", err);
+    res.status(500).json({ success: false, error: "Internal server error." });
   }
-
-  const token = crypto.randomBytes(24).toString("hex");
-  adminSessions.add(token);
-
-  res.json({
-    success: true,
-    token,
-    username: ADMIN_USERNAME,
-  });
 });
 
-router.get("/auth/status", (req, res) => {
-  const token = getAuthToken(req);
-  res.json({
-    success: true,
-    isAdmin: Boolean(token && adminSessions.has(token)),
-  });
+router.get("/auth/status", async (req, res) => {
+  try {
+    const token = getAuthToken(req);
+    res.json({
+      success: true,
+      isAdmin: await hasValidSession(token),
+    });
+  } catch (err) {
+    console.error("Auth status error:", err);
+    res.status(500).json({ success: false, error: "Internal server error." });
+  }
 });
 
-router.post("/auth/logout", (req, res) => {
-  const token = getAuthToken(req);
-  if (token) {
-    adminSessions.delete(token);
-  }
+router.post("/auth/logout", async (req, res) => {
+  try {
+    const token = getAuthToken(req);
+    if (token) {
+      await AdminSession.deleteOne({ token });
+    }
 
-  res.json({ success: true });
+    res.json({ success: true });
+  } catch (err) {
+    console.error("Logout error:", err);
+    res.status(500).json({ success: false, error: "Internal server error." });
+  }
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  POST /api/issue
 //  Issue a new certificate and mint a blockchain block.
 // ─────────────────────────────────────────────────────────────────────────────
+async function createVerificationQR(req, hash) {
+  const publicBase = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+  const verifyUrl = `${publicBase}/verify/${hash}`;
+  const qrCode = await QRCode.toDataURL(verifyUrl, {
+    width: 300,
+    margin: 4,
+    color: { dark: "#13362b", light: "#ffffff" },
+  });
+  return { verifyUrl, qrCode };
+}
+
 router.post("/issue", requireAdmin, async (req, res) => {
   try {
     const { studentName, course, issuer, date, grade } = req.body;
@@ -96,7 +139,8 @@ router.post("/issue", requireAdmin, async (req, res) => {
       });
     }
 
-    // Validate chain integrity before issuing
+    // Sync from MongoDB and validate chain integrity before issuing
+    await blockchain.syncFromDB();
     const integrity = blockchain.validateChain();
     if (!integrity.valid) {
       return res.status(500).json({
@@ -118,17 +162,10 @@ router.post("/issue", requireAdmin, async (req, res) => {
       issuedAt: new Date().toISOString(),
     };
 
-    // Mint the block (includes proof-of-work mining)
-    const block = blockchain.issueCertificate(certData);
+    // Mint the block (includes proof-of-work mining and MongoDB persistence)
+    const block = await blockchain.issueCertificate(certData);
 
-    // Generate QR code containing verification URL
-    // In production, replace localhost with your deployed domain
-    const verifyUrl = `${req.protocol}://${req.get("host")}/verify/${block.hash}`;
-    const qrCodeDataUrl = await QRCode.toDataURL(verifyUrl, {
-      width: 300,
-      margin: 2,
-      color: { dark: "#0f172a", light: "#f8fafc" },
-    });
+    const { verifyUrl, qrCode } = await createVerificationQR(req, block.hash);
 
     res.status(201).json({
       success: true,
@@ -140,7 +177,7 @@ router.post("/issue", requireAdmin, async (req, res) => {
         timestamp: block.timestamp,
         previousHash: block.previousHash,
       },
-      qrCode: qrCodeDataUrl,
+      qrCode,
       verifyUrl,
     });
   } catch (err) {
@@ -153,7 +190,7 @@ router.post("/issue", requireAdmin, async (req, res) => {
 //  GET /api/verify/:hash
 //  Verify a certificate by its block hash.
 // ─────────────────────────────────────────────────────────────────────────────
-router.get("/verify/:hash", (req, res) => {
+router.get("/verify/:hash", async (req, res) => {
   try {
     const { hash } = req.params;
 
@@ -165,7 +202,8 @@ router.get("/verify/:hash", (req, res) => {
       });
     }
 
-    // Validate chain integrity first
+    // Sync from MongoDB and validate chain integrity first
+    await blockchain.syncFromDB();
     const integrity = blockchain.validateChain();
     if (!integrity.valid) {
       return res.status(200).json({
@@ -187,10 +225,13 @@ router.get("/verify/:hash", (req, res) => {
       });
     }
 
+    const { verifyUrl, qrCode } = await createVerificationQR(req, block.hash);
     res.json({
       success: true,
       valid: true,
       status: "VERIFIED",
+      verifyUrl,
+      qrCode,
       certificate: {
         ...block.certificateData,
         blockHash: block.hash,
@@ -210,34 +251,65 @@ router.get("/verify/:hash", (req, res) => {
 //  GET /api/chain
 //  Return the full blockchain (admin use).
 // ─────────────────────────────────────────────────────────────────────────────
-router.get("/chain", requireAdmin, (req, res) => {
-  const stats = blockchain.getChainStats();
-  res.json({
-    success: true,
-    stats,
-    chain: blockchain.getFullChain(),
-  });
+router.get("/chain", requireAdmin, async (req, res) => {
+  try {
+    await blockchain.syncFromDB();
+    const stats = blockchain.getChainStats();
+    res.json({
+      success: true,
+      stats,
+      chain: blockchain.getFullChain(),
+    });
+  } catch (err) {
+    console.error("Get chain error:", err);
+    res.status(500).json({ success: false, error: "Internal server error." });
+  }
+});
+
+// QR codes for certificates already on the chain (admin use).
+router.get("/chain/:hash/qr", requireAdmin, async (req, res) => {
+  try {
+    const hash = req.params.hash.toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(hash)) {
+      return res.status(400).json({ success: false, error: "Invalid certificate hash." });
+    }
+    await blockchain.syncFromDB();
+    const block = blockchain.getCertificateByHash(hash);
+    if (!block || block.index === 0) {
+      return res.status(404).json({ success: false, error: "Certificate not found." });
+    }
+    res.json({ success: true, ...(await createVerificationQR(req, block.hash)) });
+  } catch (err) {
+    console.error("QR generation error:", err);
+    res.status(500).json({ success: false, error: "Could not generate the verification QR code." });
+  }
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  GET /api/chain/validate
 //  Validate the integrity of the entire blockchain.
 // ─────────────────────────────────────────────────────────────────────────────
-router.get("/chain/validate", requireAdmin, (req, res) => {
-  const result = blockchain.validateChain();
-  const stats = blockchain.getChainStats();
-  res.json({
-    success: true,
-    ...result,
-    stats,
-  });
+router.get("/chain/validate", requireAdmin, async (req, res) => {
+  try {
+    await blockchain.syncFromDB();
+    const result = blockchain.validateChain();
+    const stats = blockchain.getChainStats();
+    res.json({
+      success: true,
+      ...result,
+      stats,
+    });
+  } catch (err) {
+    console.error("Validate chain error:", err);
+    res.status(500).json({ success: false, error: "Internal server error." });
+  }
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  DELETE /api/chain/:hash
 //  Delete a certificate block and rebuild downstream hashes.
 // ─────────────────────────────────────────────────────────────────────────────
-router.delete("/chain/:hash", requireAdmin, (req, res) => {
+router.delete("/chain/:hash", requireAdmin, async (req, res) => {
   try {
     const { hash } = req.params;
     if (!hash || hash.length !== 64) {
@@ -247,7 +319,7 @@ router.delete("/chain/:hash", requireAdmin, (req, res) => {
       });
     }
 
-    const result = blockchain.deleteBlockByHash(hash);
+    const result = await blockchain.deleteBlockByHash(hash);
     if (!result.success) {
       return res.status(400).json(result);
     }

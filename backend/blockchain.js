@@ -1,12 +1,14 @@
 /**
  * blockchain.js
  * Core blockchain implementation for certificate verification.
- * Uses SHA-256 hashing and linked blocks to ensure tamper-proof storage.
+ * Uses SHA-256 hashing, linked blocks, and MongoDB Atlas persistence.
  */
 
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const mongoose = require("mongoose");
+const BlockModel = require("./models/Block");
 
 // ─────────────────────────────────────────────
 //  Block Class
@@ -50,6 +52,17 @@ class Block {
     }
   }
 
+  toDocument() {
+    return {
+      index: this.index,
+      timestamp: this.timestamp,
+      certificateData: this.certificateData,
+      previousHash: this.previousHash,
+      nonce: this.nonce,
+      hash: this.hash,
+    };
+  }
+
   static fromJSON(data) {
     return new Block(
       data.index,
@@ -64,13 +77,47 @@ class Block {
 
 // ─────────────────────────────────────────────
 //  Blockchain Class
-//  Manages the chain of certificate blocks.
+//  Manages the chain of certificate blocks in MongoDB Atlas.
 // ─────────────────────────────────────────────
 class Blockchain {
-  constructor(storagePath = path.join(__dirname, "data", "blockchain.json")) {
-    this.storagePath = storagePath;
+  constructor(seedPath = path.join(__dirname, "data", "blockchain.json")) {
+    this.seedPath = seedPath;
     this.difficulty = 2; // Proof-of-work difficulty
-    this.chain = this.loadChainFromDisk() || [this.createGenesisBlock()];
+    this.chain = [];
+  }
+
+  /**
+   * Initialize the blockchain from MongoDB Atlas.
+   * If the MongoDB collection is empty, seeds from legacy blockchain.json if present,
+   * otherwise creates and persists the genesis block.
+   */
+  async init() {
+    await this.syncFromDB();
+
+    if (this.chain.length === 0) {
+      const legacyChain = this.loadLegacySeedFromDisk();
+      const initialBlocks =
+        legacyChain && legacyChain.length > 0
+          ? legacyChain
+          : [this.createGenesisBlock()];
+
+      await BlockModel.insertMany(initialBlocks.map((b) => b.toDocument()));
+      this.chain = initialBlocks;
+      console.log(
+        legacyChain && legacyChain.length > 0
+          ? `📦 Migrated ${initialBlocks.length} existing blocks from blockchain.json to MongoDB Atlas`
+          : "🧱 Created and persisted Genesis block in MongoDB Atlas"
+      );
+    }
+
+    return this.chain;
+  }
+
+  /** Load the latest chain state from MongoDB Atlas sorted by block index. */
+  async syncFromDB() {
+    const docs = await BlockModel.find({}).sort({ index: 1 }).lean();
+    this.chain = docs.map((doc) => Block.fromJSON(doc));
+    return this.chain;
   }
 
   /** Genesis block — the first block, with no certificate data. */
@@ -88,39 +135,38 @@ class Blockchain {
   }
 
   /**
-   * Issue a new certificate by adding a block to the chain.
+   * Issue a new certificate by adding a block to the chain and persisting to MongoDB.
    * @param {Object} certData - Certificate payload
-   * @returns {Block} The newly created block
+   * @returns {Promise<Block>} The newly created block
    */
-  issueCertificate(certData) {
+  async issueCertificate(certData) {
+    await this.syncFromDB();
+
     const newBlock = new Block(
       this.chain.length,
       certData,
       this.getLatestBlock().hash
     );
     newBlock.mineBlock(this.difficulty);
-    this.chain.push(newBlock);
 
-    try {
-      this.saveChainToDisk();
-    } catch (error) {
-      this.chain.pop();
-      throw error;
-    }
+    await BlockModel.create(newBlock.toDocument());
+    this.chain.push(newBlock);
 
     return newBlock;
   }
 
   /**
    * Remove a certificate block by hash and rebuild downstream blocks so
-   * index/previousHash links remain valid.
+   * index/previousHash links remain valid in MongoDB Atlas.
    * @param {string} hash
-   * @returns {{ success: boolean, deletedBlock?: Block, stats?: object, error?: string }}
+   * @returns {Promise<{ success: boolean, deletedBlock?: Block, stats?: object, error?: string }>}
    */
-  deleteBlockByHash(hash) {
+  async deleteBlockByHash(hash) {
     if (!hash || typeof hash !== "string") {
       return { success: false, error: "Block hash is required." };
     }
+
+    await this.syncFromDB();
 
     const targetIndex = this.chain.findIndex((block) => block.hash === hash);
     if (targetIndex === -1) {
@@ -148,21 +194,42 @@ class Blockchain {
       rebuiltChain.push(rebuiltBlock);
     }
 
-    const oldChain = this.chain;
+    const tailDocs = rebuiltChain.slice(targetIndex).map((b) => b.toDocument());
+    await this.replaceTailInDB(targetIndex, tailDocs);
     this.chain = rebuiltChain;
-
-    try {
-      this.saveChainToDisk();
-    } catch (error) {
-      this.chain = oldChain;
-      throw error;
-    }
 
     return {
       success: true,
       deletedBlock,
       stats: this.getChainStats(),
     };
+  }
+
+  /** Replace blocks from `startIndex` onward inside a transaction when supported. */
+  async replaceTailInDB(startIndex, tailDocs) {
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        await BlockModel.deleteMany({ index: { $gte: startIndex } }, { session });
+        if (tailDocs.length > 0) {
+          await BlockModel.insertMany(tailDocs, { session });
+        }
+      });
+    } catch (error) {
+      const isTxnUnsupported =
+        error.code === 20 ||
+        /Transaction numbers are only allowed on a replica set/i.test(error.message);
+      if (!isTxnUnsupported) {
+        throw error;
+      }
+
+      await BlockModel.deleteMany({ index: { $gte: startIndex } });
+      if (tailDocs.length > 0) {
+        await BlockModel.insertMany(tailDocs);
+      }
+    } finally {
+      await session.endSession();
+    }
   }
 
   /**
@@ -195,6 +262,10 @@ class Blockchain {
    * @returns {{ valid: boolean, error?: string }}
    */
   validateChain() {
+    if (this.chain.length === 0) {
+      return { valid: false, error: "Blockchain is empty." };
+    }
+
     for (let i = 1; i < this.chain.length; i++) {
       const current = this.chain[i];
       const previous = this.chain[i - 1];
@@ -203,10 +274,10 @@ class Blockchain {
       const recomputed = new Block(
         current.index,
         current.certificateData,
-        current.previousHash
+        current.previousHash,
+        current.timestamp,
+        current.nonce
       );
-      recomputed.timestamp = current.timestamp;
-      recomputed.nonce = current.nonce;
       const recomputedHash = recomputed.calculateHash();
 
       if (current.hash !== recomputedHash) {
@@ -230,6 +301,15 @@ class Blockchain {
    * Return summary statistics about the chain.
    */
   getChainStats() {
+    if (this.chain.length === 0) {
+      return {
+        totalBlocks: 0,
+        totalCertificates: 0,
+        isValid: false,
+        latestHash: null,
+      };
+    }
+
     return {
       totalBlocks: this.chain.length,
       totalCertificates: this.chain.length - 1, // exclude genesis
@@ -243,14 +323,14 @@ class Blockchain {
     return this.chain;
   }
 
-  /** Load chain state from disk, if it exists. */
-  loadChainFromDisk() {
+  /** Load legacy chain state from disk once if migrating from local JSON. */
+  loadLegacySeedFromDisk() {
     try {
-      if (!fs.existsSync(this.storagePath)) {
+      if (!this.seedPath || !fs.existsSync(this.seedPath)) {
         return null;
       }
 
-      const raw = fs.readFileSync(this.storagePath, "utf8");
+      const raw = fs.readFileSync(this.seedPath, "utf8");
       if (!raw.trim()) {
         return null;
       }
@@ -262,16 +342,9 @@ class Blockchain {
 
       return parsed.map((block) => Block.fromJSON(block));
     } catch (error) {
-      console.warn("Unable to load blockchain data from disk:", error.message);
+      console.warn("Unable to read legacy blockchain seed file:", error.message);
       return null;
     }
-  }
-
-  /** Persist the current chain to disk. */
-  saveChainToDisk() {
-    const directory = path.dirname(this.storagePath);
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(this.storagePath, JSON.stringify(this.chain, null, 2), "utf8");
   }
 }
 

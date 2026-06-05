@@ -1,287 +1,109 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useToast } from './Toast';
-import './ChainExplorer.css';
+import { Icon } from './Icon';
+import { CertificateDetails, HashDetails, formatDate } from './CertificateDetails';
+import { CertificateQR } from './CertificateQR';
 
-export const ChainExplorer = ({
-  isAdmin,
-  onLoadChain,
-  onDeleteBlock,
-  onSwitchTab,
-  chainData,
-  loading,
-  error,
-  isActive
-}) => {
+export const ChainExplorer = ({ chainData, loading, error, chainStatus, validating, onLoadChain, onValidate, onIssue, onVerify, onLoadQr, onDeleteBlock }) => {
   const { addToast } = useToast();
-  const [deletingHash, setDeletingHash] = useState('');
+  const [selectedHash, setSelectedHash] = useState(null);
   const [deleteCandidate, setDeleteCandidate] = useState(null);
-  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [confirmText, setConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
-  useEffect(() => {
-    if (isActive && isAdmin) {
-      onLoadChain();
-    }
-  }, [isActive, isAdmin, onLoadChain]);
+  useEffect(() => { onLoadChain(); }, [onLoadChain]);
+  const blocks = [...(chainData?.chain || [])].reverse();
+  const selected = selectedHash === null ? blocks[0] : blocks.find(b => b.hash === selectedHash);
+  const stats = chainStatus?.stats || chainData?.stats;
+  const isValid = chainStatus?.valid ?? stats?.isValid;
 
-  const closeDeleteModal = () => {
-    if (deletingHash) {
-      return;
-    }
-    setDeleteCandidate(null);
-    setDeleteConfirmText('');
-  };
-
-  const handleDeleteRequest = (block) => {
-    setDeleteCandidate(block);
-    setDeleteConfirmText('');
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deleteCandidate) {
-      return;
-    }
-
-    if (deleteConfirmText !== 'CONFIRM') {
-      addToast('Type exactly CONFIRM to proceed.', 'error');
-      return;
-    }
-
-    setDeletingHash(deleteCandidate.hash);
+  const handleDelete = async () => {
+    if (confirmText !== 'CONFIRM' || !deleteCandidate) return;
+    setDeleting(true);
     try {
       const result = await onDeleteBlock(deleteCandidate.hash);
       if (result.success) {
-        addToast(`Block #${deleteCandidate.index} deleted successfully.`, 'success');
+        addToast(`Block #${deleteCandidate.index} deleted.`, 'success');
         setDeleteCandidate(null);
-        setDeleteConfirmText('');
-      } else {
-        addToast(result.error || 'Could not delete block.', 'error');
-      }
-    } finally {
-      setDeletingHash('');
-    }
+        setSelectedHash(null);
+      } else addToast(result.error || 'Unable to delete block.', 'error');
+    } finally { setDeleting(false); }
   };
 
-  if (!isAdmin) {
-    return (
-      <div className={`panel explorer-panel ${isActive ? 'active' : ''}`}>
-        <div className="section-title">Chain Explorer</div>
-        <p className="section-desc">Explorer blocks are admin-only. Login to access explorer blocks.</p>
-        <div className="chain-list">
-          <div className="empty">
-            <span className="empty-icon">🔒</span>
-            You need to login as admin to open explorer.
-          </div>
+  return (
+    <section className="explorer-page">
+      <div className="page-heading explorer-heading">
+        <div><h1>Chain explorer</h1><p>Inspect issued certificates and validate chain integrity.</p></div>
+        <div className="heading-actions">
+          <button className="btn btn-outline" onClick={onValidate} disabled={validating}>{validating ? 'Validating…' : 'Validate chain'}</button>
+          <button className="btn btn-primary" onClick={onIssue}><Icon name="plus" size={18}/> Issue certificate</button>
         </div>
       </div>
-    );
-  }
-
-  return (
-    <>
-      <div className={`panel explorer-panel ${isActive ? 'active' : ''}`}>
-        <div className="section-title">Chain Explorer</div>
-        <p className="section-desc">Explorer blocks are admin-only. Login to access explorer blocks.</p>
-
-      {chainData && chainData.stats && (
-        <div className="stats-row">
-          <div className="stat-chip">
-            <div className="s-num">{chainData.stats.totalBlocks}</div>
-            <div className="s-label">Total Blocks</div>
-          </div>
-          <div className="stat-chip">
-            <div className="s-num">{chainData.stats.totalCertificates}</div>
-            <div className="s-label">Certificates</div>
-          </div>
-          <div className="stat-chip">
-            <div className="s-num" style={{ color: chainData.stats.isValid ? 'var(--green)' : 'var(--red)' }}>
-              {chainData.stats.isValid ? '✓ VALID' : '✗ INVALID'}
-            </div>
-            <div className="s-label">Chain Integrity</div>
-          </div>
+      <div className="card stats-row">
+        <div className="stat"><strong>{stats?.totalBlocks ?? '—'}</strong><span>Total blocks</span></div>
+        <div className="stat"><strong>{stats?.totalCertificates ?? '—'}</strong><span>Certificates</span></div>
+        <div className="stat integrity-stat">
+          {typeof isValid === 'boolean' && <span className={`integrity-icon ${isValid ? 'valid' : 'invalid'}`}><Icon name={isValid ? 'check' : 'alert'} size={18}/></span>}
+          <div><strong>{typeof isValid === 'boolean' ? (isValid ? 'Valid' : 'Invalid') : '—'}</strong><span>Chain integrity</span></div>
         </div>
-      )}
-
-        <div className="chain-list">
-          {loading ? (
-            <div className="empty">
-              <span className="empty-icon">⛓</span>
-              Loading blockchain…
-            </div>
-          ) : error ? (
-            <div className="empty">
-              <span className="empty-icon">⚠️</span>
-              Could not load chain — is the server running?
-            </div>
-          ) : chainData && chainData.chain && chainData.chain.length > 0 ? (
-            <>
-              {chainData.chain.length <= 1 && (
-                <div className="empty" style={{ marginBottom: '12px' }}>
-                  <span className="empty-icon">ℹ️</span>
-                  Delete appears on certificate blocks. Issue at least one certificate to enable deletion.
-                </div>
-              )}
-              <ChainBlocks
-                blocks={chainData.chain}
-                deletingHash={deletingHash}
-                onDeleteRequest={handleDeleteRequest}
-                onSwitchTab={onSwitchTab}
-              />
-            </>
-          ) : (
-            <div className="empty">
-              <span className="empty-icon">⛓</span>
-              No blocks yet.
+      </div>
+      <h2 className="table-heading">Blocks</h2>
+      <div className="card block-table-card">
+        {loading ? <div className="empty-state" role="status">Loading blockchain…</div> : error ? <div className="empty-state" role="alert"><p>Could not load chain records.</p><button className="btn btn-outline" onClick={onLoadChain}>Try again</button></div> : blocks.length === 0 ? <div className="empty-state">No blocks found.</div> : (
+          <div className="table-scroll">
+            <table className="block-table">
+              <thead><tr><th className="expand-col" aria-label="Expand block"></th><th>Block</th><th>Student</th><th>Programme</th><th>Hash</th><th>Issued</th></tr></thead>
+              <tbody>{blocks.map(block => {
+                const genesis = block.index === 0;
+                const active = selected?.hash === block.hash;
+                return <tr key={block.hash} className={active ? 'selected' : ''} onClick={() => setSelectedHash(active ? '' : block.hash)}>
+                  <td><button className="icon-btn expand-button" aria-expanded={active} aria-label={`${active ? 'Collapse' : 'Expand'} block ${block.index}`}><Icon name="chevron" size={16}/></button></td>
+                  <td className="block-number">#{block.index}</td>
+                  <td>{genesis ? '—' : block.certificateData?.studentName}</td>
+                  <td>{genesis ? 'Genesis' : block.certificateData?.course}</td>
+                  <td><span className="table-hash" title={block.hash}>{block.hash}</span></td>
+                  <td>{genesis ? '—' : formatDate(block.timestamp)}</td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      {!loading && !error && selected && (
+        <section className="card selected-block">
+          <div className="block-detail-heading">
+            <h2>Block #{selected.index} — {selected.index === 0 ? 'Genesis block' : 'Certificate details'}</h2>
+            {selected.index !== 0 && <div className="heading-actions">
+              <button className="btn btn-primary btn-small" onClick={() => onVerify(selected.hash)}>Verify certificate</button>
+              <button className="btn btn-outline btn-small delete-trigger" onClick={() => { setDeleteCandidate(selected); setConfirmText(''); }}>Delete block</button>
+            </div>}
+          </div>
+          {selected.index === 0 ? <p className="genesis-note">The original block of the chain. It cannot be deleted.</p> : (
+            <div className="explorer-certificate-grid">
+              <div>
+                <CertificateDetails certificate={selected.certificateData || {}} index={selected.index} compact />
+                <HashDetails hash={selected.hash} previousHash={selected.previousHash} />
+              </div>
+              <CertificateQR key={selected.hash} hash={selected.hash} onLoadQr={onLoadQr} />
             </div>
           )}
-        </div>
-      </div>
-
+          {selected.index === 0 && <HashDetails hash={selected.hash} previousHash={selected.previousHash} />}
+        </section>
+      )}
       {deleteCandidate && (
-        <div className="delete-modal-overlay" onClick={closeDeleteModal}>
-          <div className="delete-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="delete-modal-title">Delete Block #{deleteCandidate.index}</div>
-            <p className="delete-modal-desc">
-              This will permanently remove the certificate and rebuild all subsequent block hashes.
-            </p>
-            <label htmlFor="deleteConfirmInput" className="delete-modal-label">
-              Type CONFIRM to continue
-            </label>
-            <input
-              id="deleteConfirmInput"
-              type="text"
-              className="delete-modal-input"
-              value={deleteConfirmText}
-              onChange={(e) => setDeleteConfirmText(e.target.value)}
-              placeholder="CONFIRM"
-              autoFocus
-              disabled={deletingHash === deleteCandidate.hash}
-            />
-            <div className="delete-modal-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={closeDeleteModal}
-                disabled={deletingHash === deleteCandidate.hash}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn btn-secondary"
-                onClick={handleConfirmDelete}
-                disabled={deletingHash === deleteCandidate.hash}
-              >
-                {deletingHash === deleteCandidate.hash ? 'Deleting...' : 'Delete Block'}
-              </button>
+        <div className="modal-overlay" onClick={() => !deleting && setDeleteCandidate(null)}>
+          <section className="card modal-card" role="dialog" aria-modal="true" aria-labelledby="delete-heading" onClick={e => e.stopPropagation()}>
+            <h2 id="delete-heading">Delete block #{deleteCandidate.index}?</h2>
+            <p>This permanently removes its certificate and rebuilds all subsequent block hashes. Existing verification links for affected blocks will no longer work.</p>
+            <label htmlFor="delete-confirm">Type CONFIRM to continue</label>
+            <input id="delete-confirm" value={confirmText} onChange={e => setConfirmText(e.target.value)} autoFocus disabled={deleting} autoComplete="off" />
+            <div className="form-actions">
+              <button className="btn btn-outline" onClick={() => setDeleteCandidate(null)} disabled={deleting}>Cancel</button>
+              <button className="btn btn-danger" onClick={handleDelete} disabled={deleting || confirmText !== 'CONFIRM'}>{deleting ? 'Deleting…' : 'Delete block'}</button>
             </div>
-          </div>
+          </section>
         </div>
       )}
-    </>
-  );
-};
-
-const ChainBlocks = ({ blocks, deletingHash, onDeleteRequest, onSwitchTab }) => {
-  const reversed = [...blocks].reverse();
-
-  return (
-    <div className="chain-container">
-      {reversed.map((block, idx) => {
-        const isGenesis = block.index === 0;
-        const certData = block.certificateData;
-
-        return (
-          <React.Fragment key={block.index}>
-            <div className={`chain-block ${isGenesis ? 'genesis' : ''}`}>
-              <div className="block-header">
-                <span className={`block-index ${isGenesis ? 'genesis-badge' : ''}`}>
-                  {isGenesis ? 'GENESIS' : `Block #${block.index}`}
-                </span>
-                <span className="block-time">{new Date(block.timestamp).toLocaleString()}</span>
-              </div>
-              <div className="block-fields">
-                {!isGenesis ? (
-                  <>
-                    <div className="block-field">
-                      <div className="f-label">Student</div>
-                      <div className="f-val">{certData.studentName}</div>
-                    </div>
-                    <div className="block-field">
-                      <div className="f-label">Course</div>
-                      <div className="f-val">{certData.course}</div>
-                    </div>
-                    <div className="block-field">
-                      <div className="f-label">Issuer</div>
-                      <div className="f-val">{certData.issuer}</div>
-                    </div>
-                    <div className="block-field">
-                      <div className="f-label">Grade</div>
-                      <div className="f-val">{certData.grade}</div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="block-field">
-                    <div className="f-label">Type</div>
-                    <div className="f-val">Genesis Block — Chain Origin</div>
-                  </div>
-                )}
-                <div className="block-field hash-full">
-                  <div className="f-label">Current Hash (SHA-256)</div>
-                  <div className="f-hash">{block.hash}</div>
-                </div>
-                <div className="block-field hash-full">
-                  <div className="f-label">Previous Hash</div>
-                  <div className="f-hash prev">{block.previousHash}</div>
-                </div>
-              </div>
-
-              {!isGenesis && (
-                <div style={{ marginTop: '14px' }}>
-                  <button
-                    className="btn btn-ghost"
-                    style={{ fontSize: '0.7rem', padding: '7px 14px' }}
-                    onClick={() => {
-                      onSwitchTab('verify');
-                      setTimeout(() => {
-                        document.getElementById('verifyHash').value = block.hash;
-                        document.querySelector('.verify-form').dispatchEvent(new Event('submit'));
-                      }, 100);
-                    }}
-                  >
-                    ◎ Verify this certificate
-                  </button>
-                  <button
-                    className="btn btn-secondary"
-                    style={{ fontSize: '0.7rem', padding: '7px 14px', marginLeft: '10px' }}
-                    onClick={() => onDeleteRequest(block)}
-                    disabled={deletingHash === block.hash}
-                  >
-                    {deletingHash === block.hash ? 'Deleting...' : 'Delete Block'}
-                  </button>
-                </div>
-              )}
-
-              {isGenesis && (
-                <div style={{ marginTop: '14px' }}>
-                  <button
-                    className="btn btn-secondary"
-                    style={{ fontSize: '0.7rem', padding: '7px 14px', opacity: 0.6, cursor: 'not-allowed' }}
-                    disabled
-                    title="Genesis block cannot be deleted"
-                  >
-                    Delete Block (disabled for genesis)
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {idx < reversed.length - 1 && (
-              <div className="chain-connector">
-                <div className="chain-connector-line"></div>
-                <div className="chain-connector-arrow"></div>
-              </div>
-            )}
-          </React.Fragment>
-        );
-      })}
-    </div>
+    </section>
   );
 };
