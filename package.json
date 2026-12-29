@@ -1,0 +1,15 @@
+{
+  "name": "certichain",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tamper-proof certificate issuance and verification powered by a custom blockchain",
+  "scripts": {
+    "dev": "concurrently \"npm --prefix backend start\" \"npm --prefix frontend dev\"",
+    "start": "concurrently \"npm --prefix backend start\" \"npm --prefix frontend dev\"",
+    "server": "npm --prefix backend start",
+    "client": "npm --prefix frontend dev"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}

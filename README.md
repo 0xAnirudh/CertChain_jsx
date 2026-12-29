@@ -1,293 +1,162 @@
 <div align="center">
 
-<img src="frontend/assets/logo_bw.png" alt="CertiChain Logo" width="80" />
+<img src="frontend/public/brand/wordmark.png" alt="Certichain" width="240" />
 
-# CertiChain
+### Blockchain certificate issuance and verification
 
-**Tamper-proof certificate issuance and verification — powered by a custom blockchain.**
-
-<br/>
-
-[![Node.js](https://img.shields.io/badge/Backend-Node.js%20%2B%20Express-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![React](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev)
-[![Blockchain](https://img.shields.io/badge/Core-Custom%20Blockchain-F7931A?style=flat-square&logo=bitcoin&logoColor=white)](#-blockchain-design)
-[![Status](https://img.shields.io/badge/Status-Experimental-orange?style=flat-square)](#)
+Certichain lets administrators issue academic certificates and lets anyone verify their authenticity using a certificate hash or QR code.
 
 </div>
 
----
+## Features
 
-## ✨ Features
+- Public certificate verification without an account
+- Admin workspace for issuing and managing certificates
+- Custom blockchain using SHA-256 hashing and proof-of-work
+- MongoDB-backed storage for blocks and admin sessions
+- QR codes and shareable verification links for new and existing certificates
+- Chain explorer with block details, chain integrity validation and certificate deletion
+- Responsive interface with consistent branding and typography
 
-- 🔗 &nbsp;Custom blockchain with SHA-256 hashing and proof-of-work
-- 🎓 &nbsp;Issue verifiable certificates stored as immutable blocks
-- 📱 &nbsp;QR code generation with embedded verification URL
-- 🔍 &nbsp;One-click certificate verification by block hash
-- 🧭 &nbsp;Chain Explorer UI to browse the entire blockchain
-- 🛡️ &nbsp;Tamper detection via chain integrity validation
-- 💾 &nbsp;Optional JSON persistence between server restarts
+## How it works
 
----
+Each issued certificate is stored in a block containing its credential data, timestamp, nonce, SHA-256 hash and the previous block's hash. The backend validates the chain before issuance and verification.
 
-## 🧠 Core Idea
+1. An administrator signs in and enters the certificate details.
+2. The backend mines a block and stores it in MongoDB.
+3. The administrator can copy the verification link or download its QR code.
+4. Anyone can scan the QR code with their phone camera or enter the certificate hash on the public verification page.
+5. The backend checks the chain's integrity and whether the certificate exists.
 
-Every certificate is a **block on the chain**. Each block contains the certificate data, a SHA-256 hash of its own contents, and the hash of the block before it — forming an immutable linked sequence. Modifying any certificate breaks the chain hash, making tampering instantly detectable.
+The public verification result includes a downloadable QR code and copyable verification link. The chain explorer also allows administrators to retrieve QR codes for certificates that have already been issued.
 
----
+> Certichain is a centrally administered blockchain project. Hash linking makes tampering detectable, but administrators can explicitly delete certificate blocks. Deletion rebuilds subsequent hashes and invalidates their previous verification links.
 
-## 🛠 Tech Stack
+## Tech stack
 
-| Layer | Technology |
+| Area | Technology |
 |---|---|
+| Frontend | React, Vite, CSS, Outfit |
 | Backend | Node.js, Express |
-| Frontend | React, Vite |
-| Hashing | SHA-256 (Node.js `crypto`) |
-| QR Codes | `qrcode` |
-| IDs | `uuid` v4 |
-| Persistence | JSON file (optional) |
+| Database | MongoDB, Mongoose |
+| Blockchain | SHA-256, Node.js crypto, proof-of-work |
+| QR codes | qrcode |
+| Authentication | Admin sessions stored in MongoDB |
 
----
+## Project structure
 
-## 📁 Project Structure
-
-```
-CertiChain/
+```text
+CertChain_jsx/
 ├── backend/
-│   ├── blockchain.js          # Block & Blockchain core logic
-│   ├── server.js              # Express app entry point
-│   ├── routes/
-│   │   └── certificates.js    # API route handlers
-│   └── data/
-│       └── blockchain.json    # Optional chain persistence
-│
-└── frontend/
-	├── src/
-	│   ├── components/        # UI components (Issue, Verify, Explorer)
-	│   ├── hooks/             # Custom React hooks
-	│   └── lib/               # API client
-	└── index.html
+│   ├── blockchain.js          # Blockchain and proof-of-work
+│   ├── db.js                  # MongoDB connection
+│   ├── models/                # Blocks and admin sessions
+│   ├── routes/certificates.js # Auth, issuance, verification and chain API
+│   └── server.js              # Express server
+├── frontend/
+│   ├── public/brand/          # Logo variants and favicon
+│   ├── src/
+│   │   ├── components/        # Public and admin UI
+│   │   ├── hooks/             # Authentication and chain state
+│   │   ├── lib/               # API client
+│   │   └── styles/            # Shared design system
+│   └── index.html
+└── package.json
 ```
 
----
-
-## ⚙️ Setup
+## Getting started
 
 ### Prerequisites
 
-- Node.js v16+
+- Node.js 20.19 or newer (a current LTS release is recommended)
 - npm
+- A MongoDB database
 
-### Backend
+### Installation
 
 ```bash
-cd backend
+git clone https://github.com/0xAnirudh/CertChain_jsx.git
+cd CertChain_jsx
+
 npm install
-npm start
-# Server runs at http://localhost:3000
+npm --prefix backend install
+npm --prefix frontend install
+
+cp backend/.env.example backend/.env
 ```
 
-### Frontend
+Set your MongoDB connection string and admin credentials in `backend/.env`:
+
+```dotenv
+PORT=3001
+MONGODB_URI=your_mongodb_connection_string
+ADMIN_USERNAME=your_admin_username
+ADMIN_PASSWORD=your_admin_password
+# Optional: URL used in QR codes when deployed
+# PUBLIC_BASE_URL=https://your-domain.com
+```
+
+Keep the environment file private. Do not commit credentials or database connection strings.
+
+### Run locally
 
 ```bash
-cd frontend
-npm install
 npm run dev
-# UI runs at http://localhost:5173
 ```
 
-> The frontend connects to the backend at `http://localhost:3000` by default.
+- Frontend: http://localhost:3000
+- Backend: http://localhost:3001
+- Public verification: `/`
+- Admin sign-in: `/admin/sign-in`
+- Issue certificate: `/admin/issue`
+- Chain explorer: `/admin/explorer`
 
----
+Vite proxies API requests to the backend during development. If the frontend is hosted separately, set `VITE_API_BASE_URL` to your backend URL. Set `PUBLIC_BASE_URL` to a reachable website address for QR codes that will be scanned from another device; localhost links only work on the device serving the application.
 
-## 🔌 API Endpoints
+To build the frontend for production:
 
-| Method | Endpoint | Description |
+```bash
+npm --prefix frontend run build
+```
+
+## API
+
+| Method | Endpoint | Access |
 |---|---|---|
-| `POST` | `/api/issue` | Issue a new certificate |
-| `GET` | `/api/verify/:hash` | Verify a certificate by block hash |
-| `GET` | `/api/chain` | Fetch full blockchain data |
-| `GET` | `/api/chain/validate` | Validate chain integrity |
+| POST | `/api/auth/login` | Public |
+| GET | `/api/auth/status` | Session check |
+| POST | `/api/auth/logout` | Admin session |
+| POST | `/api/issue` | Admin |
+| GET | `/api/verify/:hash` | Public |
+| GET | `/api/chain` | Admin |
+| GET | `/api/chain/validate` | Admin |
+| GET | `/api/chain/:hash/qr` | Admin |
+| DELETE | `/api/chain/:hash` | Admin |
+| GET | `/api/health` | Public |
 
-<details>
-<summary><strong>POST /api/issue</strong> — Request & Response</summary>
+Authenticated requests use the admin session token in the `x-admin-token` header.
 
-**Request**
+Example issuance request:
+
 ```json
 {
   "studentName": "Anirudh Chourey",
   "course": "Information Technology",
-  "issuer": "UIETH, PUSSGRC",
-  "date": "16-08-2023",
-  "grade": "distinction"
+  "issuer": "PUSSGRC",
+  "date": "2026-05-01",
+  "grade": "Pass"
 }
 ```
 
-**Response**
-```json
-{
-  "success": true,
-  "certificate": {
-	"certificateId": "uuid-v4",
-	"studentName": "Anirudh Chourey",
-	"blockHash": "00b72e1a...",
-	"blockIndex": 1,
-	"timestamp": "2023-08-16T10:00:00.000Z"
-  },
-  "qrCode": "data:image/png;base64,...",
-  "verifyUrl": "http://localhost:3000/verify/00b72e1a..."
-}
-```
-</details>
+The issuance response contains the certificate, block hash, verification URL and a PNG QR code. The public verification endpoint returns the certificate details, chain integrity status, verification link and QR code for valid certificates.
 
-<details>
-<summary><strong>GET /api/verify/:hash</strong> — Response</summary>
+## Future improvements
 
-```json
-{
-  "valid": true,
-  "status": "VERIFIED",
-  "certificate": {
-	"studentName": "Anirudh Chourey",
-	"course": "Information Technology"
-  },
-  "chainIntegrity": "INTACT"
-}
-```
-</details>
+- Support multiple issuing organizations and role-based access
+- Certificate delivery by email
+- Automated tests for the blockchain and API
+- Deployment documentation
 
----
+## Author
 
-## 🎬 Demo
-
-<div align="center">
-
-![Demo GIF](frontend/assets/CertChain.gif)
-
-*Issuing a certificate, scanning the QR code, and verifying on-chain — in seconds.*
-
-</div>
-
----
-
-## 🔍 Example Flow
-
-```
-1. Admin fills the Issue form (name, course, issuer, grade, date)
-		↓
-2. Backend mines a new block and appends it to the chain
-		↓
-3. A QR code is generated containing the block hash URL
-		↓
-4. Anyone scans the QR → hits GET /api/verify/:hash
-		↓
-5. System recomputes hash, checks chain integrity → returns VERIFIED or INVALID
-```
-
----
-
-## ⛓ Blockchain Design
-
-```
-┌──────────────────────────┐
-│   GENESIS BLOCK  (#0)    │
-│   hash:    00a3f9bc...   │
-│   prevHash: "0"          │
-└────────────┬─────────────┘
-			 │
-┌────────────▼─────────────┐
-│   BLOCK #1               │
-│   student: Anirudh       │
-│   hash:    00b72e1a...   │
-│   prevHash: 00a3f9bc...  │
-└────────────┬─────────────┘
-			 │
-┌────────────▼─────────────┐
-│   BLOCK #2               │
-│   student: Piyush        │
-│   hash:    00c41d88...   │
-│   prevHash: 00b72e1a...  │
-└──────────────────────────┘
-```
-
-- **Hash input:** `index + timestamp + certData + previousHash + nonce`
-- **Proof-of-work:** Hash must begin with `00` (difficulty = 2)
-- **Tamper detection:** Any mutation breaks subsequent `previousHash` links
-
----
-
-## 🔒 Security Features
-
-| Feature | Implementation |
-|---|---|
-| Immutability | SHA-256 hash over all block data |
-| Chain linking | `previousHash` in every block |
-| Tamper detection | `validateChain()` recomputes every hash |
-| Proof of work | Mining loop with difficulty prefix |
-| Public verification | Hash-based URL — no account required |
-
----
-
-## 📦 Dependencies
-
-| Package | Purpose |
-|---|---|
-| `express` | HTTP server and routing |
-| `cors` | Cross-origin request handling |
-| `qrcode` | QR code generation |
-| `uuid` | Unique certificate identifiers |
-
----
-
-## 🚀 Production Ideas
-
-- [ ] Swap in-memory chain for **MongoDB** persistence
-- [ ] Add **JWT authentication** to protect `/api/issue`
-- [ ] Deploy backend on **Railway** or **Render**
-- [ ] Serve frontend via **Vercel** or **nginx**
-- [ ] Update `BASE_URL` in frontend to your production domain
-
----
-
-## 💡 Future Improvements
-
-- [ ] Multi-issuer support with role-based access
-- [ ] Email delivery of certificates with embedded QR
-- [ ] Public certificate registry with search
-- [ ] Docker Compose setup for one-command deployment
-- [ ] Unit and integration test suite (Jest / Supertest)
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome. To get started:
-
-```bash
-# 1. Fork the repository
-# 2. Create a feature branch
-git checkout -b feat/your-feature
-
-# 3. Commit your changes
-git commit -m "feat: add your feature"
-
-# 4. Push and open a Pull Request
-git push origin feat/your-feature
-```
-
-Please keep PRs focused and include a short description of the change.
-
----
-
-## 👨‍💻 Author
-
-<div align="center">
-
-Built with intent by **Anirudh Chourey**
-
-[![GitHub](https://img.shields.io/badge/GitHub-@0xAnirudh-181717?style=flat-square&logo=github)](https://github.com/0xAnirudh)
-&nbsp;
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-Connect-0A66C2?style=flat-square&logo=linkedin)](https://www.linkedin.com/in/8055anirudh/)
-
-*If you found this useful, consider giving it a ⭐ — it helps more than you think.*
-
-</div>
+**Anirudh Chourey** · [GitHub](https://github.com/0xAnirudh) · [LinkedIn](https://www.linkedin.com/in/8055anirudh/)

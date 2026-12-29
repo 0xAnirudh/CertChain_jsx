@@ -6,6 +6,7 @@ export const useAuth = () => {
     localStorage.getItem('certchainAdminToken') || ''
   );
   const [isAdmin, setIsAdmin] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(true);
 
   const getAdminHeaders = useCallback((extra = {}) => {
     const headers = { ...extra };
@@ -27,6 +28,8 @@ export const useAuth = () => {
       }
     } catch (e) {
       setIsAdmin(false);
+    } finally {
+      setCheckingAuth(false);
     }
   }, [getAdminHeaders]);
 
@@ -75,6 +78,7 @@ export const useAuth = () => {
   return {
     adminToken,
     isAdmin,
+    checkingAuth,
     getAdminHeaders,
     adminLogin,
     adminLogout,

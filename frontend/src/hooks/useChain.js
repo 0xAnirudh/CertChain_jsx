@@ -74,6 +74,19 @@ export const useChain = (getAdminHeaders) => {
     }
   }, []);
 
+  const loadCertificateQR = useCallback(async (hash) => {
+    try {
+      const res = await apiFetch(`/api/chain/${hash}/qr`, { headers: getAdminHeaders() });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.qrCode || !data.verifyUrl) {
+        return { success: false, error: data.error || 'Could not generate the QR code.' };
+      }
+      return { success: true, ...data };
+    } catch {
+      return { success: false, error: 'Could not load the QR code.' };
+    }
+  }, [getAdminHeaders]);
+
   const deleteBlock = useCallback(async (hash) => {
     try {
       const res = await apiFetch(`/api/chain/${hash}`, {
@@ -100,6 +113,7 @@ export const useChain = (getAdminHeaders) => {
     validateChain,
     issueCertificate,
     verifyCertificate,
+    loadCertificateQR,
     deleteBlock
   };
 };

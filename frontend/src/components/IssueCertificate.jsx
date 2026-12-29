@@ -1,280 +1,106 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useToast } from './Toast';
-import './IssueCertificate.css';
+import { Icon } from './Icon';
+import { Brand } from './Brand';
+import { CertificateDetails, HashDetails } from './CertificateDetails';
+import { CertificateQR } from './CertificateQR';
 
-export const IssueCertificate = ({ isAdmin, onIssueCertificate, isActive }) => {
+const emptyForm = { studentName: '', course: '', issuer: '', date: '', grade: 'Pass' };
+
+export const IssueCertificate = ({ onIssueCertificate, onCancel }) => {
   const { addToast } = useToast();
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
-  const [formData, setFormData] = useState({
-    studentName: '',
-    course: '',
-    issuer: '',
-    date: '',
-    grade: 'Pass'
-  });
+  const [form, setForm] = useState(emptyForm);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    if (!isAdmin) {
-      setResult(null);
-    }
-  }, [isAdmin]);
+  const handleChange = e => setForm(prev => ({ ...prev, [e.target.id]: e.target.value }));
 
-  const handleChange = (e) => {
-    const { id, value } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [id]: value
-    }));
-  };
-
-  const handleSubmit = async (e) => {
+  const handleSubmit = async e => {
     e.preventDefault();
-
-    if (!isAdmin) {
-      addToast('You need to login as admin to mint certificate on blockchain.', 'error');
+    setError('');
+    if (!form.studentName.trim() || !form.course.trim() || !form.issuer.trim() || !form.date) {
+      setError('Please fill in all required certificate details.');
       return;
     }
-
-    const { studentName, course, issuer, date } = formData;
-    const fields = { studentName, course, issuer, date };
-
-    // Validate required fields
-    let missing = false;
-    Object.entries(fields).forEach(([key, value]) => {
-      if (!value?.trim()) {
-        missing = true;
-      }
-    });
-
-    if (missing) {
-      addToast('Please fill all required fields', 'error');
-      return;
-    }
-
     setLoading(true);
     try {
-      const result = await onIssueCertificate(formData);
-      if (result.success) {
-        setResult(result.data);
-        addToast('Certificate minted on the blockchain! ⛓', 'success');
-        // Clear form
-        setFormData({
-          studentName: '',
-          course: '',
-          issuer: '',
-          date: '',
-          grade: 'Pass'
-        });
-      } else {
-        addToast(result.error || 'Failed to issue certificate', 'error');
-      }
+      const response = await onIssueCertificate(form);
+      if (response.success) {
+        setResult(response.data);
+        setForm(emptyForm);
+        addToast('Certificate issued successfully.', 'success');
+      } else setError(response.error || 'Failed to issue certificate.');
+    } catch {
+      setError('Unable to issue a certificate. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  const copyHash = () => {
-    if (result?.certificate?.blockHash) {
-      navigator.clipboard.writeText(result.certificate.blockHash);
-      addToast('Hash copied!', 'success');
-    }
-  };
-
-  const copyVerifyUrl = () => {
-    if (result?.verifyUrl) {
-      navigator.clipboard.writeText(result.verifyUrl);
-      addToast('URL copied!', 'success');
-    }
-  };
-
-  const downloadQR = () => {
-    if (result?.qrCode) {
-      const a = document.createElement('a');
-      a.href = result.qrCode;
-      a.download = `certchain-${result.certificate.blockHash.slice(0, 8)}.png`;
-      a.click();
-    }
-  };
-
   return (
-    <div className={`panel issue-panel ${isActive ? 'active' : ''}`}>
-      <div className="section-title">Issue Certificate</div>
-      <p className="section-desc">
-        Fill in the certificate details. Each certificate is hashed with SHA-256 and appended to the blockchain as an immutable block.
-      </p>
-
-      <div className="card">
-        <form onSubmit={handleSubmit}>
+    <section className="issue-page">
+      <div className="page-heading">
+        <h1>Issue certificate</h1>
+        <p>Enter the credential details to create a verifiable record.</p>
+      </div>
+      <div className="issue-layout">
+        <form className="card issue-form" onSubmit={handleSubmit}>
           <div className="form-grid">
             <div className="form-group">
-              <label htmlFor="studentName">Student Name *</label>
-              <input
-                type="text"
-                id="studentName"
-                placeholder="e.g. Anirudh Chourey"
-                value={formData.studentName}
-                onChange={handleChange}
-                disabled={loading}
-              />
+              <label htmlFor="studentName">Student name</label>
+              <input id="studentName" placeholder="e.g. Anirudh Chourey" value={form.studentName} onChange={handleChange} required disabled={loading} />
             </div>
             <div className="form-group">
-              <label htmlFor="course">Course / Programme *</label>
-              <input
-                type="text"
-                id="course"
-                placeholder="e.g. Information Technology"
-                value={formData.course}
-                onChange={handleChange}
-                disabled={loading}
-              />
+              <label htmlFor="course">Programme</label>
+              <input id="course" placeholder="e.g. Information Technology" value={form.course} onChange={handleChange} required disabled={loading} />
             </div>
             <div className="form-group">
-              <label htmlFor="issuer">Issuing Organization *</label>
-              <input
-                type="text"
-                id="issuer"
-                placeholder="e.g. UIETH, PUSSGRC"
-                value={formData.issuer}
-                onChange={handleChange}
-                disabled={loading}
-              />
+              <label htmlFor="issuer">Issuing organization</label>
+              <input id="issuer" placeholder="e.g. PUSSGRC" value={form.issuer} onChange={handleChange} required disabled={loading} />
             </div>
             <div className="form-group">
-              <label htmlFor="date">Completion Date *</label>
-              <input
-                type="date"
-                id="date"
-                value={formData.date}
-                onChange={handleChange}
-                disabled={loading}
-              />
+              <label htmlFor="date">Completion date</label>
+              <input id="date" type="date" value={form.date} onChange={handleChange} required disabled={loading} />
             </div>
             <div className="form-group">
-              <label htmlFor="grade">Grade / Result</label>
-              <select
-                id="grade"
-                value={formData.grade}
-                onChange={handleChange}
-                disabled={loading}
-              >
-                <option value="Pass">Pass</option>
-                <option value="Distinction">Distinction</option>
-                <option value="Merit">Merit</option>
-                <option value="First Class">First Class</option>
-                <option value="Second Class">Second Class</option>
-                <option value="A+">A+</option>
-                <option value="A">A</option>
-                <option value="B+">B+</option>
-                <option value="B">B</option>
+              <label htmlFor="grade">Grade</label>
+              <select id="grade" value={form.grade} onChange={handleChange} disabled={loading}>
+                {['Pass', 'Distinction', 'Merit', 'First Class', 'Second Class', 'A+', 'A', 'B+', 'B'].map(grade => <option key={grade}>{grade}</option>)}
               </select>
             </div>
           </div>
-
-          <button
-            type="submit"
-            className={`btn btn-primary ${loading ? 'loading' : ''}`}
-            disabled={loading}
-          >
-            <span className="spinner"></span>
-            <span className="btn-label">⬡ &nbsp;Mint Certificate on Blockchain</span>
-          </button>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <div className="form-actions">
+            <button type="button" className="btn btn-outline" onClick={onCancel} disabled={loading}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={loading}>{loading ? 'Issuing…' : 'Issue certificate'}</button>
+          </div>
         </form>
+        <aside className="card before-issue">
+          <h2>Before you issue</h2>
+          <ul>
+            {['A SHA-256 hash is generated from the credential details.', 'The record is appended to the chain.', 'A shareable verification link and QR code are generated.'].map(item => <li key={item}><Icon name="check" size={18} /><span>{item}</span></li>)}
+          </ul>
+        </aside>
       </div>
-
-      {isAdmin && result && (
-        <IssueResult
-          result={result}
-          onCopyHash={copyHash}
-          onCopyUrl={copyVerifyUrl}
-          onDownloadQR={downloadQR}
-        />
-      )}
-    </div>
+      {result && <IssueResult result={result} />}
+    </section>
   );
 };
 
-const IssueResult = ({ result, onCopyHash, onCopyUrl, onDownloadQR }) => {
+function IssueResult({ result }) {
   const cert = result.certificate;
-  const formattedDate = new Date(cert.date).toLocaleDateString('en-IN', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  });
-
   return (
-    <div className="issue-result">
-      <div className="card">
-        <div className="section-title" style={{ marginBottom: '20px' }}>
-          Certificate Minted ✓
+    <section className="card issue-result" aria-live="polite">
+      <div className="status-banner valid"><span className="status-icon"><Icon name="check" size={22}/></span><h2>Certificate issued</h2></div>
+      <div className="issue-result-grid">
+        <div>
+          <Brand variant="name" className="result-brand" />
+          <CertificateDetails certificate={cert} index={cert.blockIndex} />
+          <HashDetails hash={cert.blockHash} previousHash={cert.previousHash} />
         </div>
-        <div className="result-grid">
-          <div className="cert-badge">
-            <div className="cert-title">{cert.course}</div>
-            <div className="cert-sub">Issued by {cert.issuer}</div>
-            <div className="cert-fields">
-              <div className="cert-field">
-                <span className="cert-label">Student</span>
-                <span className="cert-value">{cert.studentName}</span>
-              </div>
-              <div className="cert-field">
-                <span className="cert-label">Course</span>
-                <span className="cert-value">{cert.course}</span>
-              </div>
-              <div className="cert-field">
-                <span className="cert-label">Issuer</span>
-                <span className="cert-value">{cert.issuer}</span>
-              </div>
-              <div className="cert-field">
-                <span className="cert-label">Date</span>
-                <span className="cert-value">{formattedDate}</span>
-              </div>
-              <div className="cert-field">
-                <span className="cert-label">Grade</span>
-                <span className="cert-value">{cert.grade}</span>
-              </div>
-              <div className="cert-field">
-                <span className="cert-label">Block</span>
-                <span className="cert-value">#{cert.blockIndex}</span>
-              </div>
-              <div className="cert-field">
-                <span className="cert-label">
-                  SHA-256 Hash&nbsp;
-                  <button
-                    type="button"
-                    className="copy-btn"
-                    onClick={onCopyHash}
-                  >
-                    copy
-                  </button>
-                </span>
-                <span className="cert-hash">{cert.blockHash}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="qr-container">
-            <img src={result.qrCode} alt="QR Code" className="qr-img" />
-            <div className="qr-label">Scan to verify</div>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              style={{ fontSize: '0.7rem', padding: '8px 14px' }}
-              onClick={onCopyUrl}
-            >
-              Copy verify URL
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ fontSize: '0.7rem', padding: '8px 14px' }}
-              onClick={onDownloadQR}
-            >
-              ↓ Save QR
-            </button>
-          </div>
-        </div>
+        <CertificateQR hash={cert.blockHash} qrCode={result.qrCode} verifyUrl={result.verifyUrl} />
       </div>
-    </div>
+    </section>
   );
-};
+}
