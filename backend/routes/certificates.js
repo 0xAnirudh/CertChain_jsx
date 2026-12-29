@@ -117,7 +117,8 @@ router.post("/auth/logout", async (req, res) => {
 //  Issue a new certificate and mint a blockchain block.
 // ─────────────────────────────────────────────────────────────────────────────
 async function createVerificationQR(req, hash) {
-  const publicBase = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
+  const configuredOrigin = (process.env.FRONTEND_URL || process.env.PUBLIC_BASE_URL || "").trim();
+  const publicBase = (configuredOrigin || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
   const verifyUrl = `${publicBase}/verify/${hash}`;
   const qrCode = await QRCode.toDataURL(verifyUrl, {
     width: 300,

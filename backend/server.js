@@ -15,6 +15,7 @@ const { Blockchain } = require("./blockchain");
 const { router: certRouter, setBlockchain } = require("./routes/certificates");
 
 const app = express();
+app.set("trust proxy", 1);
 const PORT = process.env.PORT || 3001;
 
 // ─── Initialise the blockchain singleton ────────────────────────────────────
@@ -36,7 +37,9 @@ const frontendIndexPath = fs.existsSync(path.join(frontendDistPath, "index.html"
   ? path.join(frontendDistPath, "index.html")
   : path.join(frontendSourcePath, "index.html");
 
-app.use(express.static(frontendStaticPath));
+if (fs.existsSync(frontendStaticPath)) {
+  app.use(express.static(frontendStaticPath));
+}
 
 // ─── API Routes ──────────────────────────────────────────────────────────────
 app.use("/api", certRouter);
@@ -45,7 +48,10 @@ app.use("/api", certRouter);
 // QR codes point to /verify/:hash — serve the frontend SPA and let
 // JS on the client read the hash from the URL.
 app.get("/verify/:hash", (req, res) => {
-  res.sendFile(frontendIndexPath);
+  if (fs.existsSync(frontendIndexPath)) {
+    return res.sendFile(frontendIndexPath);
+  }
+  return res.json({ status: "OK", message: "CertiChain API is running." });
 });
 
 // ─── Health check ────────────────────────────────────────────────────────────
@@ -69,14 +75,31 @@ app.get("/api/health", async (req, res) => {
 
 // ─── Catch-all: serve frontend for any unmatched route ───────────────────────
 app.get("*", (req, res) => {
-  res.sendFile(frontendIndexPath);
+  if (fs.existsSync(frontendIndexPath)) {
+    return res.sendFile(frontendIndexPath);
+  }
+  return res.json({ status: "OK", message: "CertiChain API is running." });
 });
 
 // ─── Start server after connecting to MongoDB Atlas ───────────────────────────
+let initPromise = null;
+
+async function initApp() {
+  if (!initPromise) {
+    initPromise = (async () => {
+      await connectDB();
+      await blockchain.init();
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
+}
+
 async function startServer() {
   try {
-    await connectDB();
-    await blockchain.init();
+    await initApp();
 
     app.listen(PORT, () => {
       console.log(`\n🔗 Blockchain Certificate System running`);
@@ -94,4 +117,5 @@ if (require.main === module) {
 }
 
 module.exports = app;
+module.exports.initApp = initApp;
 module.exports.startServer = startServer;
